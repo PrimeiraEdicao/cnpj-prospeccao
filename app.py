@@ -28,6 +28,7 @@ from src.reviews import (REVIEW_LABELS, apply_reviews, combine_reviews, export_r
 from src.state import get_reviews, get_states, import_reviews, init_db, record_attempt, confirm_contacts
 from src.theme import theme_css
 from src.utils import age_years, digits, normalize_text
+from src.workflow import reconcile_queue, resolve_page
 
 ROOT = Path(__file__).resolve().parent
 st.set_page_config(page_title="AlphaLab | Prospecção", page_icon=str(ROOT / "assets/alphalab-symbol.svg"), layout="wide")
@@ -279,9 +280,13 @@ filtered = filter_data(df, cities=city_sel, neighborhoods=bairro_sel, portes=por
                        max_age=max_age if max_age_enabled else None, only_phone=only_phone,
                        only_mobile=only_mobile, contact_status=contact_status, search=search,
                        hide_reviewed=hide_reviewed)
-# Retira também contatos revisados de filas abertas antes da importação.
-eligible_contacts = set(filtered.loc[~filtered["reviewed"], "cnpj"].astype(str))
-st.session_state["contact_queue"] = [n for n in st.session_state.get("contact_queue", []) if n in eligible_contacts]
+# A fila é independente dos filtros; uma revisão ou ausência na base a invalida.
+# Não elimine a fila caso a base real esteja temporariamente indisponível.
+if not demo_mode:
+    eligible_contacts = set(df.loc[~df["reviewed"], "cnpj"].astype(str))
+    st.session_state["contact_queue"] = reconcile_queue(
+        st.session_state.get("contact_queue", []), eligible_contacts
+    )
 c1, c2, c3 = st.columns(3)
 c1.metric("Empresas no filtro", f"{len(filtered):,}")
 c2.metric("Bairros no filtro", str(filtered["bairro_key"].nunique()))
@@ -311,6 +316,43 @@ with st.expander("Mensagem e saudação", expanded=True):
             st.error(str(exc))
     st.caption("Na tabela, a saudação automática é atualizada no clique, inclusive quando a página ficou aberta por horas. A fila e a revisão individual usam a prévia atual.")
 
+queue = st.session_state.get("contact_queue", [])
+with st.expander(f"Fila de contatos · {len(queue)} pendentes", expanded=bool(queue)):
+    if demo_mode:
+        st.caption("A fila real ficará disponível quando a base for carregada.")
+    elif queue:
+        current = df[df["cnpj"].astype(str).eq(queue[0])].iloc[0]
+        visible_ids = set(filtered["cnpj"].astype(str))
+        outside = sum(n not in visible_ids for n in queue)
+        st.write(f"**Próximo:** {current['razao_social']} — {current['bairro']} · {current['cidade_label']}")
+        st.caption(f"CNPJ: {current['cnpj']} · {outside} contato(s) fora dos filtros atuais.")
+        if queue[0] not in visible_ids:
+            st.info("Este contato foi incluído anteriormente e está fora do recorte atual.")
+        phone = preferred_phone(current)
+        if phone:
+            st.code(render_message(template, current["primeiro_nome"], sender, salutation), language=None)
+            st.markdown(action_link(whatsapp_link(current, phone, template, sender,
+                                                  salutation=salutation),
+                                    "Abrir contato da fila"), unsafe_allow_html=True)
+        else:
+            st.warning("Este registro não tem mais telefone disponível na base.")
+        a, b, d = st.columns(3)
+        if a.button("Confirmar contato", disabled=not phone, key="confirm_queue"):
+            save_contacted([str(current["cnpj"])], df, engine)
+        if b.button("Adiar para o fim da fila", disabled=len(queue) < 2):
+            st.session_state["contact_queue"] = queue[1:] + queue[:1]
+            st.rerun()
+        if d.button("Retirar da fila"):
+            st.session_state["contact_queue"] = queue[1:]
+            st.rerun()
+        if st.checkbox("Quero limpar toda a fila", key="confirm_clear_queue"):
+            if st.button("Limpar fila", key="clear_queue"):
+                st.session_state["contact_queue"] = []
+                st.rerun()
+    else:
+        st.caption("Adicione empresas na seção abaixo da tabela. A fila mantém os contatos ao trocar filtros ou páginas durante esta sessão.")
+    st.caption("Abrir, adiar ou retirar da fila não confirma abordagem. Somente a confirmação registra o contato.")
+
 st.subheader("Empresas para contato")
 st.caption("Selecione empresas na lista para abrir vários WhatsApps de uma vez, ou use o link individual. O envio é confirmado por você em cada conversa.")
 if filtered.empty:
@@ -324,15 +366,26 @@ if filtered.empty:
         st.info("Este CNPJ não consta na base carregada. A base contém estabelecimentos ativos não-MEI das cidades já carregadas.")
     else:
         st.info("Nenhuma empresa atende aos filtros atuais. Amplie os bairros, portes ou atividades selecionados.")
+    # Quando a busca não tem resultados, a próxima consulta deve começar na primeira página.
+    st.session_state.pop("filter_signature", None)
+    st.session_state["page_number"] = 1
     st.stop()
 page_size = st.selectbox("Empresas por página", [20, 50, 100], key="page_size")
 pages = math.ceil(len(filtered) / page_size)
-# Mudar um filtro retorna à página 1 em vez de manter uma página fora do resultado.
-signature = (tuple(filtered["cnpj"]), page_size)
-if st.session_state.get("filter_signature") != signature:
-    st.session_state["page"] = 1
-    st.session_state["filter_signature"] = signature
-page_num = st.number_input("Página", min_value=1, max_value=pages, value=1, step=1, key="page")
+signature = (tuple(sorted(city_sel)), tuple(sorted(bairro_sel)), tuple(sorted(portes)),
+             tuple(sorted(exclusions)), exclude_accounting, min_age,
+             max_age if max_age_enabled else None, only_phone, only_mobile,
+             contact_status, search.strip(), hide_reviewed, page_size)
+previous_signature = st.session_state.get("filter_signature")
+target_page = resolve_page(st.session_state.get("page_number"), previous_signature,
+                           signature, pages)
+selector_key = f"page_selector_{pages}"
+if previous_signature != signature:
+    st.session_state.pop(selector_key, None)
+st.session_state["filter_signature"] = signature
+page_num = st.number_input("Página", min_value=1, max_value=pages, value=target_page,
+                           step=1, key=selector_key)
+st.session_state["page_number"] = page_num
 page = filtered.iloc[(page_num - 1) * page_size:page_num * page_size]
 st.caption(f"Página {page_num} de {pages} · até {page_size} empresas por página")
 event = render_contact_table(page, template, sender, salutation, demo_mode, appearance)
@@ -341,37 +394,27 @@ if isinstance(event, dict) and event.get("id") and event.get("id") != st.session
     if event.get("action") == "mark_contacted" and not demo_mode:
         save_contacted(event.get("cnpjs"), page, engine)
 
-with st.expander("Fila de contatos — organize vários de uma vez"):
-    labels = {str(r.cnpj): f"{r.razao_social} · {r.bairro} · {r.cnpj}" for r in page.itertuples() if not r.reviewed}
-    st.session_state["chosen_contacts"] = [x for x in st.session_state.get("chosen_contacts", []) if x in labels]
-    selected = st.multiselect("Contatos desta página", list(labels), format_func=labels.get, key="chosen_contacts")
-    a, b, c = st.columns(3)
+with st.expander("Adicionar empresas desta página à fila"):
+    labels = {str(r.cnpj): f"{r.razao_social} · {r.bairro} · {r.cnpj}"
+              for r in page.itertuples(index=False)
+              if not r.reviewed and preferred_phone(r._asdict())}
+    st.session_state["chosen_contacts"] = [
+        n for n in st.session_state.get("chosen_contacts", []) if n in labels
+    ]
+    selected = st.multiselect("Contatos desta página", list(labels), format_func=labels.get,
+                              key="chosen_contacts")
+    a, b = st.columns(2)
     if a.button("Adicionar selecionados à fila", disabled=demo_mode or not selected):
-        st.session_state["contact_queue"] = list(dict.fromkeys(st.session_state.get("contact_queue", []) + selected))
-    if b.button("Adicionar esta página à fila", disabled=demo_mode):
-        st.session_state["contact_queue"] = list(dict.fromkeys(st.session_state.get("contact_queue", []) + list(labels)))
-    if c.button("Limpar fila", disabled=demo_mode):
-        st.session_state["contact_queue"] = []
-    eligible = eligible_contacts
-    queue = [cnpj for cnpj in st.session_state.get("contact_queue", []) if cnpj in eligible]
-    st.session_state["contact_queue"] = queue
-    if queue:
-        current = filtered[filtered["cnpj"].astype(str).eq(queue[0])].iloc[0]
-        st.write(f"**{len(queue)} na fila · Próximo:** {current['razao_social']} — {current['bairro']}")
-        phone = preferred_phone(current)
-        if phone:
-            st.code(render_message(template, current["primeiro_nome"], sender, salutation), language=None)
-            st.markdown(action_link(whatsapp_link(current, phone, template, sender, salutation=salutation), "Abrir contato da fila"), unsafe_allow_html=True)
-        else:
-            st.warning("Este registro não tem telefone válido.")
-        if st.button("Próximo contato"):
-            st.session_state["contact_queue"] = queue[1:]
-            st.rerun()
-        if st.button("Marcar contato da fila como contatado", disabled=demo_mode):
-            save_contacted([str(current["cnpj"])], filtered, engine)
-    else:
-        st.caption("Selecione empresas ou adicione a página inteira. A fila acompanha os filtros atuais e fica disponível nesta sessão.")
-    st.caption("Abrir ou avançar não marca contato. Confirme as empresas abordadas para retirá-las das próximas listas.")
+        st.session_state["contact_queue"] = reconcile_queue(
+            st.session_state.get("contact_queue", []) + selected, eligible_contacts
+        )
+        st.rerun()
+    if b.button("Adicionar esta página à fila", disabled=demo_mode or not labels):
+        st.session_state["contact_queue"] = reconcile_queue(
+            st.session_state.get("contact_queue", []) + list(labels), eligible_contacts
+        )
+        st.rerun()
+    st.caption("Somente empresas não revisadas com telefone disponível podem entrar na fila.")
 
 with st.expander("Revisar nome e telefone de uma empresa"):
     options = filtered["cnpj"].astype(str).tolist()
