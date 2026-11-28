@@ -121,6 +121,26 @@ def save_contacted(numbers, visible, engine):
         st.rerun()
 
 
+def save_out_of_profile(cnpj, visible, engine):
+    """Registra descarte explícito, sem registrar tentativa ou contato."""
+    try:
+        allowed = set(visible.loc[~visible["reviewed"], "cnpj"].astype(str))
+        if cnpj not in allowed:
+            raise ValueError("A empresa não está disponível para revisão.")
+        record = {"cnpj": cnpj, "status": "fora_perfil",
+                  "source": "Descarte manual no aplicativo"}
+        added, existing = (store.import_reviews([record]) if store is not None
+                           else import_reviews([record], engine))
+        remote_reviews.clear()
+        st.session_state["contact_result"] = (
+            f"{added} empresa(s) marcada(s) fora do perfil; {existing} já revisada(s)."
+        )
+        st.rerun()
+    except (ValueError, DataUpdateError, StoreError) as exc:
+        st.session_state["contact_error"] = str(exc)
+        st.rerun()
+
+
 store = access_gate(_secret_or_env)
 preferences = {}
 if store is not None:
@@ -345,6 +365,9 @@ with st.expander(f"Fila de contatos · {len(queue)} pendentes", expanded=bool(qu
         if d.button("Retirar da fila"):
             st.session_state["contact_queue"] = queue[1:]
             st.rerun()
+        if st.checkbox("Esta empresa está fora do perfil", key=f"discard_queue_{queue[0]}"):
+            if st.button("Confirmar descarte", key=f"discard_queue_button_{queue[0]}"):
+                save_out_of_profile(str(current["cnpj"]), df, engine)
         if st.checkbox("Quero limpar toda a fila", key="confirm_clear_queue"):
             if st.button("Limpar fila", key="clear_queue"):
                 st.session_state["contact_queue"] = []
@@ -439,6 +462,10 @@ with st.expander("Revisar nome e telefone de uma empresa"):
         st.warning("Não há telefone válido neste registro.")
     if st.button("Marcar esta empresa como contatada", disabled=demo_mode or bool(row["reviewed"]), key="mark_manual"):
         save_contacted([str(row["cnpj"])], filtered, engine)
+    if not demo_mode and not bool(row["reviewed"]):
+        if st.checkbox("Esta empresa está fora do perfil", key=f"discard_manual_{selected_cnpj}"):
+            if st.button("Confirmar descarte", key=f"discard_manual_button_{selected_cnpj}"):
+                save_out_of_profile(str(row["cnpj"]), filtered, engine)
 
 with st.expander("Sobre a abertura em lote e o envio"):
     st.write("Os links abrem diretamente o WhatsApp Web, sem outra página deste aplicativo. Após as conversas, marque as empresas selecionadas como contatadas. A confirmação atualiza o histórico e retira essas empresas das próximas listas. Abrir uma aba não confirma o envio da mensagem.")
