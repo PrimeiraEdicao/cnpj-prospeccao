@@ -110,7 +110,7 @@ def test_real_table_links_queue_and_manual_name_do_not_record_until_opened(tmp_p
     assert not at.exception
     assert at.session_state['contact_queue'] == ['00000000000001', '00000000000002']
     assert get_states(['00000000000001'], init_db()) == []
-    next(b for b in at.button if b.label == 'Próximo contato').click().run()
+    next(b for b in at.button if b.label == 'Retirar da fila').click().run()
     assert at.session_state['contact_queue'] == ['00000000000002']
     assert get_states(['00000000000001'], init_db()) == []
     next(w for w in at.text_input if w.label == 'Nome usado na saudação').set_value('Juliana').run()
@@ -220,8 +220,10 @@ def test_import_ui_persists_reviews_removes_queue_and_allows_read_only_inspectio
     assert at.metric[0].value == '1'
     table = contact_table(at)
     assert 'Revisado — não contatar' in table and 'href=' not in table
-    next(b for b in at.button if b.label == 'Adicionar esta página à fila').click().run()
-    assert at.session_state['contact_queue'] == []
+    assert next(b for b in at.button if b.label == 'Adicionar esta página à fila').disabled
+    # Os demais contatos continuam na fila mesmo fora do filtro atual.
+    assert len(at.session_state['contact_queue']) == 2
+    assert '00000000000191' not in at.session_state['contact_queue']
     assert not any('Abrir WhatsApp</a>' in m.value for m in at.markdown)
     next(b for b in at.button if b.label == 'Importar CNPJs revisados').click().run()
     assert len(get_reviews(init_db())) == 1
@@ -270,9 +272,17 @@ def test_page_size_and_filters_reset_page_and_batch_contains_only_visible_rows(t
     table = BeautifulSoup(contact_table(at), 'html.parser')
     assert len(table.select('tbody tr')) == 5
     assert 'Empresa 40' in table.select_one('tbody tr').text
+    data.iloc[:44].to_parquet(tmp_path / 'data/companies.parquet', index=False)
+    at.run()
+    assert not at.exception
+    assert next(w for w in at.number_input if w.label == 'Página').value == 3
+    data.iloc[:39].to_parquet(tmp_path / 'data/companies.parquet', index=False)
+    at.run()
+    assert not at.exception
+    assert next(w for w in at.number_input if w.label == 'Página').value == 2
     next(w for w in at.selectbox if w.label == 'Empresas por página').set_value(50).run()
     assert next(w for w in at.number_input if w.label == 'Página').value == 1
-    assert len(BeautifulSoup(contact_table(at), 'html.parser').select('tbody tr')) == 45
+    assert len(BeautifulSoup(contact_table(at), 'html.parser').select('tbody tr')) == 39
     assert get_states(data['cnpj'].tolist(), init_db()) == []
     assert not at.exception
 
@@ -301,3 +311,31 @@ def test_explicit_marking_updates_database_and_removes_company_from_next_list(tm
     next(w for w in at.selectbox if w.label == 'Histórico de contato').set_value('Contatadas').run()
     assert at.metric[0].value == '1'
     assert not at.exception
+
+
+
+def test_queue_survives_empty_filter_and_discards_without_contact(tmp_path, monkeypatch):
+    from src.state import get_reviews
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv('DATABASE_URL', f"sqlite:///{tmp_path / 'state.db'}")
+    (tmp_path / 'data').mkdir()
+    data = demo_data(now_local().date())
+    data['cnpj'] = ['00000000000191', '11222333000181', '04252011000110', '99999999999999']
+    data.to_parquet(tmp_path / 'data/companies.parquet', index=False)
+    at = AppTest.from_file(str(APP)).run(timeout=15)
+    assert not at.exception
+    next(b for b in at.button if b.label == 'Adicionar esta página à fila').click().run()
+    queue = list(at.session_state['contact_queue'])
+    assert len(queue) == 3
+    next(w for w in at.text_input if w.label == 'Buscar empresa/CNPJ/CNAE').set_value('ZZZ sem resultado').run()
+    assert not at.exception
+    assert at.metric[0].value == '0'
+    assert at.session_state['contact_queue'] == queue
+    next(b for b in at.button if b.label == 'Adiar para o fim da fila').click().run()
+    assert at.session_state['contact_queue'] == queue[1:] + queue[:1]
+    next(w for w in at.checkbox if w.label == 'Esta empresa está fora do perfil').check().run()
+    next(b for b in at.button if b.label == 'Confirmar descarte').click().run()
+    assert not at.exception
+    assert queue[1] not in at.session_state['contact_queue']
+    assert any(r['cnpj'] == queue[1] and r['status'] == 'fora_perfil' for r in get_reviews(init_db()))
+    assert get_states([queue[1]], init_db()) == []
