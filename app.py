@@ -402,7 +402,7 @@ signature = (tuple(sorted(city_sel)), tuple(sorted(bairro_sel)), tuple(sorted(po
 previous_signature = st.session_state.get("filter_signature")
 target_page = resolve_page(st.session_state.get("page_number"), previous_signature,
                            signature, pages)
-selector_key = f"page_selector_{pages}"
+selector_key = f"page_selector_{hash(signature)}_{pages}"
 if previous_signature != signature:
     st.session_state.pop(selector_key, None)
 st.session_state["filter_signature"] = signature
