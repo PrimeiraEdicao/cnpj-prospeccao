@@ -38,9 +38,12 @@ def render_data_management(root: Path, secret, store=None):
         city = st.selectbox("Cidade para incluir", choices, format_func=names.get, key=f"load_city_{uf}")
         if client is None:
             st.info("Para habilitar as cargas pela interface, configure GITHUB_DATA_TOKEN nos Secrets. O histórico individual já utiliza o Supabase." if store else
-                    "Para habilitar as cargas pela interface e salvar o histórico entre reinicializações, configure GITHUB_DATA_TOKEN nos Secrets do aplicativo.")
+                    "Para habilitar as cargas pela interface, configure GITHUB_DATA_TOKEN nos Secrets do aplicativo.")
         admin_key = secret("DATA_UPDATE_ADMIN_KEY") if store is None else ""
-        authorized = True
+        # Sem identidade, não permita disparar cargas nacionais por um visitante anônimo.
+        authorized = store is not None or secret("APP_ENV", "production").lower() in {"development", "test"}
+        if client is not None and not authorized and not admin_key:
+            st.caption("Para solicitar cargas nesta tela sem login, configure DATA_UPDATE_ADMIN_KEY ou execute o workflow pelo GitHub.")
         if admin_key:
             import hmac
             supplied = st.text_input("Chave para atualizar a base", type="password", key="data_admin_key")

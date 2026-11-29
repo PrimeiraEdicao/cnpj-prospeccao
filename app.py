@@ -47,8 +47,10 @@ def _secret_or_env(name: str, default: str = "") -> str:
     return os.getenv(name, default)
 
 
-if _secret_or_env("DATABASE_URL"):
-    os.environ["DATABASE_URL"] = _secret_or_env("DATABASE_URL")
+# Sem login, o banco local fica no volume de dados (quando configurado).
+DATA_ROOT = Path(_secret_or_env("DATA_ROOT", str(Path.cwd())))
+DATABASE_URL = _secret_or_env("DATABASE_URL") or f"sqlite:///{DATA_ROOT / 'data/contact_state.db'}"
+os.environ["DATABASE_URL"] = DATABASE_URL
 
 
 @st.cache_resource
@@ -111,8 +113,8 @@ def save_contacted(numbers, visible, engine):
         if store is not None:
             added, existing = store.confirm_contacts(numbers, visible)
         else:
-            writer = data_client.save_contacts if data_client else None
-            added, existing = confirm_contacts(numbers, visible, engine, registry_writer=writer)
+            # Não publique novos históricos de prospecção no repositório público.
+            added, existing = confirm_contacts(numbers, visible, engine)
         remote_reviews.clear()
         st.session_state["contact_result"] = f"{added} empresa(s) marcada(s) como contatada(s); {existing} já registrada(s). A lista foi atualizada."
         st.rerun()
@@ -141,7 +143,9 @@ def save_out_of_profile(cnpj, visible, engine):
         st.rerun()
 
 
-store = access_gate(_secret_or_env)
+# Acesso direto por padrão, inclusive com Secrets antigos de Supabase.
+# Reativar autenticação exige uma escolha explícita do operador.
+store = access_gate(_secret_or_env) if _secret_or_env("REQUIRE_APP_LOGIN", "false").strip().lower() == "true" else None
 preferences = {}
 if store is not None:
     try:
@@ -164,7 +168,7 @@ st.markdown('<div class="eyebrow">INTELIGÊNCIA PARA SEU PRÓXIMO CONTATO</div>'
 st.title("Encontre empresas. Inicie conversas.")
 st.caption("Escolha seu território, refine o público e organize seus contatos em um só lugar.")
 
-data_root = Path(_secret_or_env("DATA_ROOT", str(Path.cwd())))
+data_root = DATA_ROOT
 try:
     admin_accounts(store)
     data_client = render_data_management(data_root, _secret_or_env, store=store)
@@ -195,7 +199,7 @@ if demo_mode:
 else:
     version = DATA_PATH.stat()
     df = load_data(str(DATA_PATH), (version.st_mtime_ns, version.st_size))
-    engine = contact_engine(_secret_or_env("DATABASE_URL", "sqlite:///data/contact_state.db")) if store is None else None
+    engine = contact_engine(DATABASE_URL) if store is None else None
 df = prepare_data(df, meta)
 if store is not None:
     try:
@@ -266,9 +270,9 @@ with st.sidebar:
         st.download_button("Baixar lista de revisão", export_reviews(reviews), "cnpjs_revisados.csv",
                            "text/csv", disabled=demo_mode or not reviews)
         st.caption("Use ‘Baixar lista de revisão’ como backup das importações e dos contatos confirmados.")
-        if store is None and not data_client and not _secret_or_env("DATABASE_URL").startswith(("postgres://", "postgresql://", "postgresql+psycopg://")):
-            st.caption("Sem banco externo ou GITHUB_DATA_TOKEN, o histórico fica no SQLite local e pode se perder quando a hospedagem reiniciar. Guarde o backup para reimportar.")
-    st.caption("Contatos, revisões e preferências pertencem à sua conta." if store else "Modo de desenvolvimento: histórico compartilhado, sem autenticação.")
+        if store is None and DATABASE_URL.startswith("sqlite:"):
+            st.caption("Histórico em SQLite. Em hospedagens com disco temporário, guarde o CSV de backup ou configure um banco persistente.")
+    st.caption("Contatos, revisões e preferências pertencem à sua conta." if store else "Acesso direto: histórico compartilhado entre visitantes. Use uma hospedagem de acesso restrito para trabalho privado.")
     st.subheader("Seu público")
     cities = sorted(df["cidade_label"].unique())
     city_sel = st.multiselect("Cidade / UF", cities, help="Sem seleção: todas as cidades já carregadas.")

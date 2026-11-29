@@ -1,5 +1,7 @@
 # Arquitetura de produção
 
+**Padrão atual: acesso direto.** O login Supabase descrito abaixo é opcional e só é ativado por `REQUIRE_APP_LOGIN=true`. Sem login, o histórico é compartilhado, usa SQLite/PostgreSQL dedicado, não publica novos registros no GitHub e não acessa o histórico privado das contas. Restrinja a hospedagem. Cargas nacionais pela interface exigem chave administrativa em produção.
+
 - Interface: Streamlit, com gate de autenticação antes da base e dos componentes privados.
 - Autenticação: Supabase Auth; senha e códigos de confirmação/recuperação por e-mail. Sessões e refresh tokens ficam na sessão do servidor, sem cache global.
 - Autorização: `app_accounts` controla perfil, situação e validade. Cadastro não concede acesso. O primeiro administrador é ativado por operação SQL fora do app.
@@ -10,7 +12,7 @@
 - Infra: container sem root, Caddy com TLS/WebSockets e domínio próprio, checks de saúde, CI com testes Python/DOM/RLS, imagem GHCR com SHA e deploy SSH com rollback da imagem.
 - Operação: migração aditiva, importador do legado com dono explícito e simulação, backups criptografados e ensaio de recuperação documentado.
 
-O modo de desenvolvimento sem Auth preserva o protótipo SQLite/CSV/GitHub abaixo. É bloqueado quando `APP_ENV=production`. Ele não deve ser oferecido a clientes. Pagamentos e liberação por assinatura não fazem parte desta versão.
+O modo sem Auth é o padrão também em produção e preserva o fluxo SQLite/CSV abaixo. Não deve ser oferecido a clientes sem uma camada externa de controle de acesso. Pagamentos e liberação por assinatura não fazem parte desta versão.
 
 O procedimento operacional está em [docs/DEPLOY.md](docs/DEPLOY.md).
 

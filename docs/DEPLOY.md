@@ -1,5 +1,8 @@
 # Produção: domínio próprio, Supabase e contas individuais
 
+**Configuração atual padrão: acesso direto, sem autenticação no aplicativo.** Para esse modo, use os modelos atualizados de Secrets ou `.env.production.example`. O histórico compartilhado fica em SQLite no volume de dados ou em PostgreSQL dedicado via `DATABASE_URL`; não reutilize tabelas privadas por conta sem migração autorizada. Restrinja o acesso à hospedagem. As instruções de autenticação abaixo são opcionais e exigem `REQUIRE_APP_LOGIN=true`, além de `AUTH_MODE=supabase`. A configuração antiga sozinha não reativa login.
+
+
 Esta versão mantém a interface Streamlit e a base pública Parquet. Supabase Auth identifica cada usuário, e PostgreSQL guarda as revisões, confirmações e preferências com RLS. Novos cadastros ficam **pendentes** até um administrador liberar o acesso. Não há cobrança automática nesta entrega.
 
 ## Projeto provisionado para este repositório

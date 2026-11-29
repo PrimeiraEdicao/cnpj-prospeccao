@@ -1,11 +1,10 @@
 # Prospecção CNPJ — pipeline único (Receita + Streamlit)
 
-## Produção com login e domínio próprio
+## Acesso direto, sem login
 
-O aplicativo usa Supabase Auth e histórico individual protegido por RLS. Cadastros novos aguardam liberação; administradores podem definir validade e bloquear contas. **Main file path: `app.py`.** Veja [o guia de implantação](docs/DEPLOY.md) para Secrets do Streamlit, migrações, primeiro administrador, importação do legado, Docker/Caddy, CI, domínio e backups.
+O aplicativo abre diretamente na prospecção, sem cadastro, senha, confirmação de e-mail ou Supabase Auth. **Main file path: `app.py`.** Secrets antigos de autenticação não ativam o login. A versão autenticada foi mantida apenas para eventual reativação explícita com `REQUIRE_APP_LOGIN=true` e configuração correspondente em [docs/DEPLOY.md](docs/DEPLOY.md).
 
-A configuração padrão exige login. Para executar o protótipo local sem autenticação, copie `.env.example` para `.env` (`APP_ENV=development`, `AUTH_MODE=disabled`). Não use esse modo em produção. As instruções de histórico compartilhado no GitHub abaixo se aplicam apenas a esse modo legado; com Supabase, o token do GitHub serve somente às cargas da Receita.
-
+O histórico de acesso direto usa SQLite (no volume de dados, quando disponível) ou um PostgreSQL dedicado configurado em `DATABASE_URL`. Os CSVs legados já existentes são lidos, mas novos registros não são publicados no GitHub. Registros privados de contas Supabase não são transferidos nem expostos automaticamente. Exporte/importe a lista de revisão para transferir apenas os registros desejados. Em hospedagem com disco temporário, configure um banco persistente ou faça backup do CSV. O histórico é compartilhado entre visitantes; restrinja o acesso à hospedagem se contiver dados operacionais. Para solicitar cargas na interface em produção, configure `DATA_UPDATE_ADMIN_KEY` ou use GitHub Actions.
 
 Este projeto substitui os três notebooks originais por um fluxo único e reproduzível. Ele usa apenas os **Dados Abertos do CNPJ da Receita Federal** para montar a base de prospecção, sem consultar ReceitaWS CNPJ por CNPJ.
 

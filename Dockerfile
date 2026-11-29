@@ -1,6 +1,6 @@
 FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 \
-    APP_ENV=production AUTH_MODE=supabase DATA_ROOT=/var/lib/cnpj
+    APP_ENV=production DATA_ROOT=/var/lib/cnpj
 WORKDIR /app
 COPY requirements.lock ./
 RUN pip install --only-binary=pyarrow -r requirements.lock \

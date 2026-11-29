@@ -61,7 +61,7 @@ jobs:
         env:
           IMAGE: ${{ steps.image.outputs.name }}:sha-${{ github.sha }}
         run: docker build -t "$IMAGE" .
-      - name: Validar container e tela inicial protegida
+      - name: Validar container e acesso direto
         env:
           IMAGE: ${{ steps.image.outputs.name }}:sha-${{ github.sha }}
         run: |
@@ -71,7 +71,7 @@ jobs:
             sleep 2
           done
           curl --fail --silent http://127.0.0.1:8501/_stcore/health
-          docker exec app-test python -c "from streamlit.testing.v1 import AppTest; a=AppTest.from_file('app.py').run(timeout=20); assert not a.exception; assert not a.metric; assert a.title[0].value == 'Configuração de acesso pendente'"
+          docker exec app-test python -c "from streamlit.testing.v1 import AppTest; a=AppTest.from_file('app.py').run(timeout=20); assert not a.exception; assert a.metric; assert a.title[0].value == 'Encontre empresas. Inicie conversas.'"
       - name: Publicar imagem imutável
         if: github.event_name != 'pull_request'
         env:

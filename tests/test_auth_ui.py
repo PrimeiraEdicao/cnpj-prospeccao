@@ -15,6 +15,7 @@ SESSION=AuthSession(Identity(UID,'owner@example.test'),'access-token','refresh-t
 def production(monkeypatch,tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv('AUTH_MODE','supabase');monkeypatch.setenv('APP_ENV','production')
+    monkeypatch.setenv('REQUIRE_APP_LOGIN','true')
     monkeypatch.setenv('SUPABASE_URL','https://project.supabase.co');monkeypatch.setenv('SUPABASE_PUBLISHABLE_KEY','sb_publishable_test')
     monkeypatch.setenv('DATABASE_URL','invalid://never-connect')
     return tmp_path
@@ -84,3 +85,24 @@ def test_production_never_reads_global_csv_or_legacy_db(production,monkeypatch):
     at=AppTest.from_file(str(APP));at.session_state['auth_session']=SESSION
     at.run(timeout=15)
     assert not at.exception and at.metric
+
+
+def test_production_opens_directly_even_with_old_supabase_secrets(production, monkeypatch):
+    monkeypatch.delenv('REQUIRE_APP_LOGIN', raising=False)
+    monkeypatch.setattr('src.auth_ui.AuthClient', lambda *a, **kw: pytest.fail('Auth not needed'))
+    at = AppTest.from_file(str(APP)).run(timeout=15)
+    assert not at.exception and at.metric
+    assert not any(w.label == 'Acesso' for w in at.radio)
+    assert at.title[0].value == 'Encontre empresas. Inicie conversas.'
+
+
+def test_direct_access_uses_local_history_without_auth(production, monkeypatch):
+    monkeypatch.setenv('REQUIRE_APP_LOGIN', 'false')
+    monkeypatch.setenv('DATABASE_URL', f"sqlite:///{production / 'local.db'}")
+    data = production / 'data'
+    data.mkdir()
+    demo_data(now_local().date()).to_parquet(data / 'companies.parquet', index=False)
+    monkeypatch.setattr('src.auth_ui.AuthClient', lambda *a, **kw: pytest.fail('Auth not needed'))
+    at = AppTest.from_file(str(APP)).run(timeout=15)
+    assert not at.exception and at.metric
+    assert (production / 'local.db').exists()

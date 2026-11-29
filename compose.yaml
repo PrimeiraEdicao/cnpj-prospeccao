@@ -7,7 +7,6 @@ services:
     env_file: .env.production
     environment:
       APP_ENV: production
-      AUTH_MODE: supabase
       DATA_ROOT: /var/lib/cnpj
     expose: ["8501"]
     volumes:
